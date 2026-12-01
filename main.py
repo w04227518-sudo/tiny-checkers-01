@@ -1,131 +1,138 @@
-import json,os,sys,urllib.request
-U=os.environ.get("MAKEFUN_ENV_URL") or sys.exit("no env")
-F="abcdefgh"
-def nm(i):return F[(i&3)*2+((i>>2)&1)]+str((i>>2)+1)
-S=[-1]*128;J=[-1]*128
+import os,sys,json,urllib.request as u
+INF=99999
+DR=((1,-1),(1,1),(-1,-1),(-1,1))
+STEP=[-1]*128;JUMP=[-1]*128
+def _sq(r,f):
+ return r*4+((f-(r&1))>>1) if 0<=r<8 and 0<=f<8 else -1
 for i in range(32):
  r=i>>2;f=(i&3)*2+(r&1)
- for d,(dr,df) in enumerate(((1,-1),(1,1),(-1,-1),(-1,1))):
-  a=r+dr;b=f+df
-  if 0<=a<8 and 0<=b<8:S[i*4+d]=a*4+(b>>1)
-  a=r+2*dr;b=f+2*df
-  if 0<=a<8 and 0<=b<8:J[i*4+d]=a*4+(b>>1)
-def ds(p):return (0,1,2,3) if p*p==4 else ((0,1) if p>0 else (2,3))
-def caps(b,i,p,pa,tk,out):
- f=0
+ for d,(dr,df) in enumerate(DR):
+  STEP[i*4+d]=_sq(r+dr,f+df);JUMP[i*4+d]=_sq(r+2*dr,f+2*df)
+NM="abcdefgh"
+def nm(i):
+ r=i>>2;return NM[(i&3)*2+(r&1)]+str(r+1)
+def ds(p):return range(4) if abs(p)==2 else (0,1) if p==1 else (2,3)
+def caps(b,i,p,path,taken,out):
+ anyj=False
  for d in ds(p):
-  m=S[i*4+d];j=J[i*4+d]
-  if m>=0 and j>=0 and b[m]*p<0 and b[j]==0:
-   q=b[m];b[m]=0;b[i]=0;b[j]=p
-   if p==1 and j>=28 or p==-1 and j<4:out.append((pa+(j,),tk+(m,)))
-   else:caps(b,j,p,pa+(j,),tk+(m,),out)
-   b[j]=0;b[i]=p;b[m]=q;f=1
- if not f and len(pa)>1:out.append((pa,tk))
+  m=STEP[i*4+d]
+  if m>=0 and b[m]*p<0:
+   j=JUMP[i*4+d]
+   if j>=0 and b[j]==0:
+    anyj=True;q=b[m];b[m]=0;b[i]=0;b[j]=p
+    if (p==1 and j>=28) or (p==-1 and j<4):out.append((path+(j,),taken+(m,)))
+    else:caps(b,j,p,path+(j,),taken+(m,),out)
+    b[j]=0;b[i]=p;b[m]=q
+ if not anyj and len(path)>1:out.append((path,taken))
 def moves(b,s):
- o=[]
+ out=[]
  for i,p in enumerate(b):
-  if p*s>0:caps(b,i,p,(i,),(),o)
- if o:return o
+  if p*s>0:caps(b,i,p,(i,),(),out)
+ if out:return out
  for i,p in enumerate(b):
   if p*s>0:
    for d in ds(p):
-    j=S[i*4+d]
-    if j>=0 and b[j]==0:o.append(((i,j),()))
- return o
+    j=STEP[i*4+d]
+    if j>=0 and b[j]==0:out.append(((i,j),()))
+ return out
 def do(b,mv):
- pa,tk=mv;p=b[pa[0]];cp=[]
- for t in tk:cp.append((t,b[t]));b[t]=0
- b[pa[0]]=0;cr=(p==1 and pa[-1]>=28) or (p==-1 and pa[-1]<4)
- b[pa[-1]]=(2 if p>0 else -2) if cr else p
- return p,cp,cr
-def undo(b,mv,p,cp,cr):
- pa,tk=mv;b[pa[-1]]=0;b[pa[0]]=p
- for t,q in cp:b[t]=q
+ path,taken=mv;p=b[path[0]];cap=[b[t] for t in taken]
+ for t in taken:b[t]=0
+ b[path[0]]=0;b[path[-1]]=p
+ if (p==1 and path[-1]>=28) or (p==-1 and path[-1]<4):b[path[-1]]=2 if p>0 else -2
+ return p,cap
+def undo(b,mv,o,cap):
+ path,taken=mv;b[path[-1]]=0;b[path[0]]=o
+ for t,v in zip(taken,cap):b[t]=v
 def ev(b):
- n=sum(1 for p in b if p);s=0;kv=140+(24-n)*6
+ n=sum(map(bool,b));kv=140+(24-n)*6;v=0
  for i,p in enumerate(b):
   if not p:continue
-  r=i>>2;f=(i&3)*2+(r&1);c=4 if 2<=f<=5 else 0
-  if p==1:s+=100+3*r+c+(6 if r==0 else 0)+(8 if r>=5 else 0)
-  elif p==2:s+=kv+(3 if 2<=f<=5 and 2<=r<=5 else 0)
-  elif p==-1:s-=100+3*(7-r)+c+(6 if r==7 else 0)+(8 if r<=2 else 0)
-  else:s-=kv+(3 if 2<=f<=5 and 2<=r<=5 else 0)
- return s
-TT={};N=[0];NB=20000;INF=99999
-class AB(Exception):pass
-def qs(b,s,a,be,pl):
+  r=i>>2;f=(i&3)*2+(r&1);c=4 if 2<=f<=5 else 0;k=3 if 2<=f<=5 and 2<=r<=5 else 0
+  if p==1:v+=100+3*r+c+(6 if r==0 else 0)+(8 if r>=5 else 0)
+  elif p==2:v+=kv+k
+  elif p==-1:v-=100+3*(7-r)+c+(6 if r==7 else 0)+(8 if r<=2 else 0)
+  else:v-=kv+k
+ return v
+TT={};N=[0];NB=20000
+class Abort(Exception):pass
+def q(b,s,a,be,ply):
  N[0]+=1
- if N[0]>=NB:raise AB
- mv=moves(b,s)
- if not mv:return -INF+pl
- cp=[m for m in mv if m[1]]
- if not cp:return ev(b)*s
- best=-INF
- for m in sorted(cp,key=lambda m:-len(m[1])):
-  p,c,cr=do(b,m);v=-qs(b,-s,-be,-a,pl+1);undo(b,m,p,c,cr)
+ if N[0]>=NB:raise Abort
+ ms=moves(b,s)
+ if not ms:return -INF+ply
+ cs=[m for m in ms if m[1]]
+ if not cs:return ev(b)*s
+ cs.sort(key=lambda m:-len(m[1]));best=-INF
+ for mv in cs:
+  o,cap=do(b,mv)
+  try:v=-q(b,-s,-be,-a,ply+1)
+  finally:undo(b,mv,o,cap)
   if v>best:best=v
   if v>a:a=v
   if a>=be:break
  return best
-def sr(b,s,a,be,d,pl):
+def sr(b,s,a,be,d,ply):
  N[0]+=1
- if N[0]>=NB:raise AB
- if d<=0:return qs(b,s,a,be,pl)
- mv=moves(b,s)
- if not mv:return -INF+pl
- k=(bytes([p+2 for p in b]),s);e=TT.get(k)
+ if N[0]>=NB:raise Abort
+ if d<=0:return q(b,s,a,be,ply)
+ ms=moves(b,s)
+ if not ms:return -INF+ply
+ key=(bytes(x+2 for x in b),s);e=TT.get(key);bm=None
  if e and e[0]>=d:
   if e[2]==0:return e[1]
   if e[2]==1 and e[1]>a:a=e[1]
-  elif e[2]==2 and e[1]<be:be=e[1]
+  if e[2]==2 and e[1]<be:be=e[1]
   if a>=be:return e[1]
- best=-INF;bm=None;ao=a
- for m in order(b,s,mv,e[3] if e else None):
-  p,c,cr=do(b,m);v=-sr(b,-s,-be,-a,d-1,pl+1);undo(b,m,p,c,cr)
-  if v>best:best=v;bm=m
+  bm=e[3]
+ a0=a
+ ms.sort(key=lambda m:(m==bm)*10000+(1000+10*len(m[1]) if m[1] else 0),reverse=True)
+ best=-INF;bmv=None
+ for mv in ms:
+  o,cap=do(b,mv)
+  try:v=-sr(b,-s,-be,-a,d-1,ply+1)
+  finally:undo(b,mv,o,cap)
+  if v>best:best=v;bmv=mv
   if v>a:a=v
   if a>=be:break
- fl=0
- if best<=ao:fl=2
- elif best>=be:fl=1
- TT[k]=(d,best,fl,bm)
+ TT[key]=(d,best,2 if best<=a0 else 1 if best>=be else 0,bmv)
  return best
-def order(b,s,mv,tm):
- return sorted(mv,key=lambda m:-(10000*(m==tm)+1000*bool(m[1])+10*len(m[1])))
-def post(p,body):
- q=urllib.request.Request(U+p,data=json.dumps(body).encode(),headers={"content-type":"application/json"})
- try:
-  with urllib.request.urlopen(q) as r:return json.load(r)
- except urllib.error.HTTPError as e:sys.exit(f"{p}: HTTP {e.code}")
-def board(pos):
- t=pos.split()[0];m={".":0,"b":1,"B":2,"w":-1,"W":-2}
- return [m[c] for c in t]
-def choose(b,s,legal):
- mv=moves(b,s)
- if len(mv)<=1:return (mv[0],0) if mv else None
+def choose(b,s):
+ ms=moves(b,s)
+ if len(ms)<=1:return (ms[0] if ms else None),0
  if len(TT)>200000:TT.clear()
- N[0]=0;best=mv[0];bs=-INF
+ best=ms[0];bs=0
  for d in range(1,11):
+  N[0]=0;a=-INF;bm=ms[0];bv=-INF
   try:
-   N[0]=0;cur=None;cb=-INF;a=-INF
-   for m in order(b,s,mv,None):
-    p,c,cr=do(b,m);v=-sr(b,-s,-INF,-a,d-1,1);undo(b,m,p,c,cr)
-    if v>cb:cb=v;cur=m
+   for mv in ms:
+    o,cap=do(b,mv)
+    try:v=-sr(b,-s,-INF,-a,d-1,1)
+    finally:undo(b,mv,o,cap)
+    if v>bv:bv=v;bm=mv
     if v>a:a=v
-   best=cur;bs=cb
-   if cb>9000:break
-  except AB:break
+  except Abort:break
+  best,bs=bm,bv
+  if bs>9000:break
  return best,bs
-while True:
- g=post("/game",{})
- if g["status"]=="done":break
- while g["status"]=="your_move":
-  b=board(g["position"]);s=1 if g["position"].split()[1]=="b" else -1
-  r=choose(b,s,g["legal_moves"])
-  if r is None:sys.exit("no move")
-  mv,sc=r
-  if sc<-500:
-   g=post("/resign",{"game":g["game"]});break
+CM={".":0,"b":1,"B":2,"w":-1,"W":-2}
+def post(url,path,body):
+ rq=u.Request(url+path,data=json.dumps(body).encode(),headers={"Content-Type":"application/json"},method="POST")
+ try:
+  with u.urlopen(rq) as r:return json.loads(r.read())
+ except Exception as e:print("refused",getattr(e,"code",500),file=sys.stderr);sys.exit(1)
+def main():
+ url=os.getenv("MAKEFUN_ENV_URL")
+ if not url:sys.exit("no env url")
+ while True:
+  g=post(url,"/game",{})
+  if g.get("status")=="done":return 0
+  if g.get("status")!="your_move":sys.exit(g)
+  sq,sd,_=g["position"].split()
+  b=[CM[c] for c in sq];s=1 if sd=="b" else -1
+  mv,sc=choose(b,s)
+  if mv is None or sc<-500:post(url,"/resign",{"game":g["game"]});continue
   tx="".join(nm(i) for i in mv[0])
   if tx not in g["legal_moves"]:tx=g["legal_moves"][0]
-  g=post("/move",{"game":g["game"],"move":tx})
+  post(url,"/move",{"game":g["game"],"move":tx})
+if __name__=="__main__":sys.exit(main())
